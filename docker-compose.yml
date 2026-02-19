@@ -1,0 +1,40 @@
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+
+  cortexapi:
+    build: .
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+      - "9100:9100"
+    depends_on:
+      - redis
+    environment:
+      - REDIS_ADDRESS=redis:6379
+      - DATABASE_DSN=./data/cortexapi.db
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin}
+      - AI_API_KEY=${AI_API_KEY:-}
+    volumes:
+      - cortexapi_data:/app/data
+    profiles:
+      - full
+
+  dashboard:
+    build:
+      context: ./dashboard
+    ports:
+      - "5173:5173"
+    depends_on:
+      - cortexapi
+    profiles:
+      - full
+
+volumes:
+  redis_data:
+  cortexapi_data:

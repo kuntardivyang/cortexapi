@@ -1,0 +1,56 @@
+proxy:
+  listen: ":8080"
+  read_timeout: 30s
+  write_timeout: 30s
+  max_body_size: "10MB"
+
+admin:
+  listen: ":9090"
+  auth:
+    type: "basic"
+    username: "admin"
+    password: "changeme"
+
+database:
+  driver: "sqlite"
+  dsn: "./data/cortexapi.db"
+
+redis:
+  address: "localhost:6379"
+  password: ""
+  db: 0
+
+ai:
+  provider: "anthropic"
+  api_key: ""
+  model: "claude-haiku-4-5-20251001"
+  auto_docs:
+    enabled: true
+    sample_rate: 10
+    regenerate_interval: "6h"
+    redact_headers:
+      - "Authorization"
+      - "Cookie"
+    redact_body_fields:
+      - "password"
+      - "token"
+      - "secret"
+  anomaly_detection:
+    enabled: true
+    threshold: 0.7
+    training_window: "7d"
+    retrain_interval: "24h"
+    alert_webhook: ""
+  adaptive_rate_limit:
+    enabled: true
+    learning_window: "7d"
+    buffer_multiplier: 1.5
+    min_samples: 100
+
+logging:
+  level: "info"
+  format: "json"
+
+metrics:
+  enabled: true
+  listen: ":9100"

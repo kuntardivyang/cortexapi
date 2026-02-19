@@ -1,0 +1,38 @@
+# Go
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+vendor/
+
+# Data
+data/
+*.db
+*.db-journal
+*.db-wal
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+*.env.local
+
+# Node (dashboard)
+dashboard/node_modules/
+dashboard/dist/
+dashboard/.next/
+
+# Docker
+docker-compose.override.yml
