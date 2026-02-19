@@ -7,11 +7,16 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/kuntardivyang/cortexapi/internal/admin"
+	"github.com/kuntardivyang/cortexapi/internal/ai/adaptive"
+	"github.com/kuntardivyang/cortexapi/internal/ai/anomaly"
+	"github.com/kuntardivyang/cortexapi/internal/ai/autodoc"
 	"github.com/kuntardivyang/cortexapi/internal/config"
+	"github.com/kuntardivyang/cortexapi/internal/metrics"
 	"github.com/kuntardivyang/cortexapi/internal/pipeline"
 	"github.com/kuntardivyang/cortexapi/internal/proxy"
 	"github.com/kuntardivyang/cortexapi/internal/store"
@@ -57,6 +62,29 @@ func main() {
 
 	// Init log pipeline
 	pipe := pipeline.New(db, 10000)
+
+	// Init AI components
+	sampler := autodoc.NewSampler(db, cfg.AI.AutoDocs.SampleRate, cfg.AI.AutoDocs.RedactHeaders, cfg.AI.AutoDocs.RedactBodyFields)
+	docGenerator := autodoc.NewGenerator(sampler, db)
+	detector := anomaly.NewDetector(db, cfg.AI.AnomalyDetection.Threshold)
+	learner := adaptive.NewLearner(db, 7)
+
+	// Register pipeline handlers for traffic sampling and metrics
+	pipe.OnLog(func(entry pipeline.LogEntry) {
+		// Prometheus metrics
+		metrics.RequestsTotal.WithLabelValues(entry.Method, entry.RouteID, strconv.Itoa(entry.StatusCode)).Inc()
+		metrics.RequestDuration.WithLabelValues(entry.Method, entry.RouteID).Observe(entry.LatencyMs / 1000.0)
+
+		// Traffic sampling for auto-docs
+		if cfg.AI.AutoDocs.Enabled && entry.RouteID != "" && sampler.ShouldSample(entry.RouteID) {
+			sampler.StoreSample(autodoc.TrafficSample{
+				RouteID:        entry.RouteID,
+				Method:         entry.Method,
+				ResponseStatus: entry.StatusCode,
+			})
+		}
+	})
+
 	pipe.Start(2)
 	defer pipe.Stop()
 
@@ -67,8 +95,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Init admin API
-	adm := admin.New(db, px, cfg)
+	// Init admin API with AI handlers
+	docsHandler := admin.NewDocsHandler(docGenerator)
+	aiHandlers := admin.NewAIHandlers(detector, learner)
+	adm := admin.New(db, px, cfg, docsHandler, aiHandlers)
 
 	// Start servers
 	proxyServer := &http.Server{
@@ -82,7 +112,7 @@ func main() {
 		Handler: adm,
 	}
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
 
 	go func() {
 		slog.Info("proxy server starting", "addr", cfg.Proxy.Listen)
@@ -93,6 +123,24 @@ func main() {
 		slog.Info("admin server starting", "addr", cfg.Admin.Listen)
 		errCh <- adminServer.ListenAndServe()
 	}()
+
+	// Metrics server (separate port)
+	if cfg.Metrics.Enabled {
+		metricsServer := &http.Server{
+			Addr:    cfg.Metrics.Listen,
+			Handler: metrics.Handler(),
+		}
+		go func() {
+			slog.Info("metrics server starting", "addr", cfg.Metrics.Listen)
+			errCh <- metricsServer.ListenAndServe()
+		}()
+	}
+
+	slog.Info("CortexAPI ready",
+		"proxy", cfg.Proxy.Listen,
+		"admin", cfg.Admin.Listen,
+		"metrics", cfg.Metrics.Listen,
+	)
 
 	// Graceful shutdown
 	sigCh := make(chan os.Signal, 1)
